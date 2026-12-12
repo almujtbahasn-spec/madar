@@ -61,6 +61,7 @@
     .alert {
       padding: 10px 14px; border-radius: 10px; font-size: 0.9rem; margin-bottom: 14px;
       background: rgba(239,68,68,0.15); border: 1px solid var(--danger); color: #fca5a5;
+      word-break: break-word;
     }
     .alert.ok { background: rgba(16,185,129,0.15); border-color: var(--success); color: #6ee7b7; }
 
@@ -417,7 +418,6 @@
 </div>
 
 <script>
-  // إعدادات Supabase (تأكد أن المفتاح هنا هو مفتاح anon / public)
   const SUPABASE_URL = "https://pcdhldtbdattvvdjrcepn.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_8bPYjtLpYlj9x2iD0zS9bg_si6Axb8n";
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -439,12 +439,21 @@
     members: '👥 أعضاء القاعة'
   };
 
-  // التهيئة عند فتح الصفحة
   window.addEventListener('DOMContentLoaded', async () => {
-    const { data: { session } } = await sb.auth.getSession();
-    if (session?.user) {
-      currentUser = session.user;
-      await loadProfileAndLobby();
+    try {
+      if (!window.supabase) {
+        return showMsg('authMsg', 'فشل تحميل مكتبة Supabase من المتصفح.');
+      }
+      const { data: { session }, error } = await sb.auth.getSession();
+      if (error) {
+        return showMsg('authMsg', 'خطأ في فحص الجلسة: ' + error.message);
+      }
+      if (session?.user) {
+        currentUser = session.user;
+        await loadProfileAndLobby();
+      }
+    } catch (err) {
+      showMsg('authMsg', 'خطأ غير متوقع: ' + (err?.message || String(err)));
     }
   });
 
@@ -470,7 +479,7 @@
     el.classList.remove('hidden');
   }
 
-  // إنشاء حساب بدون تأكيد
+  // إنشاء حساب مع إظهار تفاصيل الخطأ الحقيقي
   async function handleSignup(e) {
     e.preventDefault();
     const full_name = document.getElementById('regName').value.trim();
@@ -479,32 +488,55 @@
     const email = document.getElementById('regEmail').value.trim();
     const password = document.getElementById('regPass').value;
 
-    const { data, error } = await sb.auth.signUp({ email, password });
-    if (error) return showMsg('authMsg', 'خطأ: ' + error.message);
+    try {
+      const { data, error } = await sb.auth.signUp({ email, password });
+      if (error) {
+        return showMsg(
+          'authMsg',
+          'خطأ في التسجيل: ' + error.message + (error.status ? ' (' + error.status + ')' : '')
+        );
+      }
 
-    if (data?.user) {
-      currentUser = data.user;
-      await sb.from('profiles').upsert({
-        id: currentUser.id,
-        full_name,
-        age,
-        academic_level
-      });
-      await loadProfileAndLobby();
+      if (data?.user) {
+        currentUser = data.user;
+        const { error: profErr } = await sb.from('profiles').upsert({
+          id: currentUser.id,
+          full_name,
+          age,
+          academic_level
+        });
+        if (profErr) {
+          return showMsg('authMsg', 'خطأ في حفظ الملف الشخصي: ' + profErr.message);
+        }
+        await loadProfileAndLobby();
+      } else {
+        showMsg('authMsg', 'تم إرسال طلب التسجيل، تحقق من بريدك الإلكتروني إذا كان التفعيل مطلوباً.', true);
+      }
+    } catch (err) {
+      showMsg('authMsg', 'خطأ أثناء الاتصال بالخادم: ' + (err?.message || String(err)));
     }
   }
 
-  // تسجيل الدخول
+  // تسجيل الدخول مع إظهار تفاصيل الخطأ الحقيقي
   async function handleLogin(e) {
     e.preventDefault();
     const email = document.getElementById('loginEmail').value.trim();
     const password = document.getElementById('loginPass').value;
 
-    const { data, error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) return showMsg('authMsg', 'فشل الدخول: تأكد من الجيميل والباسورد.');
+    try {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) {
+        return showMsg(
+          'authMsg',
+          'فشل الدخول: ' + error.message + (error.status ? ' (' + error.status + ')' : '')
+        );
+      }
 
-    currentUser = data.user;
-    await loadProfileAndLobby();
+      currentUser = data.user;
+      await loadProfileAndLobby();
+    } catch (err) {
+      showMsg('authMsg', 'خطأ أثناء الاتصال بالخادم: ' + (err?.message || String(err)));
+    }
   }
 
   async function logout() {
@@ -534,7 +566,6 @@
     }
   }
 
-  // إنشاء قاعة وتوليد كود
   async function createClassroom() {
     const name = document.getElementById('newRoomName').value.trim();
     if (!name) return showMsg('lobbyMsg', 'اكتب اسم القاعة أولاً.');
@@ -557,7 +588,6 @@
     await loadMyRooms();
   }
 
-  // الانضمام لقاعة عبر الكود
   async function joinClassroom() {
     const code = document.getElementById('joinCodeInput').value.trim().toUpperCase();
     if (!code) return showMsg('lobbyMsg', 'أدخل كود القاعة أولاً.');
@@ -663,7 +693,6 @@
     document.getElementById('attStudentSelect').innerHTML = options;
   }
 
-  // نظام الإشعارات الحمراء للمنشورات الجديدة
   async function updateUnreadCounters() {
     const sections = ['announcements', 'schedule', 'preparations', 'grades', 'attendance'];
     let totalNew = 0;
@@ -722,7 +751,6 @@
     });
     document.getElementById('sectionHeading').textContent = SECTION_TITLES[sec];
 
-    // تصفير عداد الإشعارات لهذا القسم
     localStorage.setItem(`seen_${activeRoom.id}_${sec}`, new Date().toISOString());
     await updateUnreadCounters();
 
@@ -737,7 +765,6 @@
     return renderPosts(sec);
   }
 
-  // تحويل الصورة المختارة إلى نص مضغوط للحفظ السريع
   function fileToBase64(file) {
     return new Promise((resolve) => {
       if (!file) return resolve(null);
@@ -806,7 +833,6 @@
     `).join('');
   }
 
-  // الدرجات
   async function addGrade() {
     const student_id = document.getElementById('gradeStudentSelect').value;
     const subject = document.getElementById('gradeSubject').value.trim();
@@ -848,7 +874,6 @@
     `).join('');
   }
 
-  // الغيابات
   async function addAttendance() {
     const student_id = document.getElementById('attStudentSelect').value;
     const subject = document.getElementById('attSubject').value.trim();
@@ -893,7 +918,6 @@
     selectSection(currentSection);
   }
 
-  // إدارة أعضاء القاعة (الممثل يطرد أو يضيف مساعد)
   async function renderMembers() {
     await fetchMembers();
     const box = document.getElementById('sectionContent');
@@ -939,7 +963,6 @@
     await renderMembers();
   }
 
-  // تعديل الحساب والصورة للجميع
   function openProfileModal() {
     pendingAvatarBase64 = null;
     document.getElementById('editName').value = currentProfile.full_name || '';
