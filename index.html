@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مدار | Madar</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; padding: 16px; }
+    .card { background: #1e293b; border-radius: 14px; padding: 16px; margin-bottom: 14px; border: 1px solid #334155; }
+    h1, h2, h3 { margin: 0 0 10px; }
+    input, select, button, textarea {
+      width: 100%; padding: 11px; margin: 6px 0; border-radius: 10px;
+      border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 15px;
+    }
+    button { background: #10b981; color: #052e16; font-weight: 700; border: none; cursor: pointer; }
+    button.secondary { background: #334155; color: #f8fafc; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; background: #065f46; color: #a7f3d0; }
+    .muted { color: #94a3b8; font-size: 13px; }
+    .hidden { display: none; }
+    .item { padding: 10px 0; border-bottom: 1px solid #334155; }
+    .item:last-child { border-bottom: none; }
+  </style>
+</head>
+<body>
+  <div id="auth-box" class="card">
+    <h1>مدار — Madar</h1>
+    <p class="muted">منصة متابعة القاعات، الواجبات، الدرجات، والحضور</p>
+    <input id="email" type="email" placeholder="البريد الإلكتروني" />
+    <input id="password" type="password" placeholder="كلمة المرور" />
+    <input id="full_name" type="text" placeholder="الاسم الكامل (عند إنشاء حساب جديد)" />
+    <select id="role">
+      <option value="student">طالب</option>
+      <option value="rep">ممثل شعبة</option>
+    </select>
+    <button onclick="signIn()">تسجيل الدخول</button>
+    <button class="secondary" onclick="signUp()">إنشاء حساب جديد</button>
+    <p id="auth-msg" class="muted"></p>
+  </div>
+
+  <div id="app-box" class="hidden">
+    <div class="card">
+      <div class="row" style="align-items:center;">
+        <div>
+          <h2 id="user-title">مرحباً</h2>
+          <span id="user-role" class="badge"></span>
+        </div>
+        <button class="secondary" style="max-width:110px;" onclick="signOut()">خروج</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>القاعات الدراسية</h3>
+      <div id="rep-create-room" class="hidden">
+        <input id="room-name" placeholder="اسم القاعة (مثلاً: تاريخ حديث - شعبة أ)" />
+        <input id="room-code" placeholder="رمز الانضمام (مثلاً: HIS101)" />
+        <button onclick="createClassroom()">إنشاء قاعة</button>
+      </div>
+      <div>
+        <input id="join-code" placeholder="أدخل رمز القاعة للانضمام" />
+        <button class="secondary" onclick="joinClassroom()">انضمام إلى قاعة</button>
+      </div>
+      <select id="active-room" onchange="loadRoomData()"></select>
+    </div>
+
+    <div class="card">
+      <h3>الواجبات والتبليغات</h3>
+      <div id="rep-assignment-box" class="hidden">
+        <input id="assign-title" placeholder="عنوان الواجب أو التبليغ" />
+        <textarea id="assign-desc" rows="2" placeholder="التفاصيل أو موعد التسليم"></textarea>
+        <button onclick="addAssignment()">نشر واجب / تبليغ</button>
+      </div>
+      <div id="assignments-list"></div>
+    </div>
+
+    <div class="card">
+      <h3>الدرجات</h3>
+      <div id="rep-grade-box" class="hidden">
+        <input id="grade-student-id" placeholder="معرف الطالب (Student UUID)" />
+        <input id="grade-subject" placeholder="المادة الدراسية" />
+        <div class="row">
+          <input id="grade-score" type="number" placeholder="الدرجة" />
+          <input id="grade-max" type="number" value="100" placeholder="الدرجة الكبرى" />
+        </div>
+        <button onclick="addGrade()">إضافة درجة</button>
+      </div>
+      <div id="grades-list"></div>
+    </div>
+
+    <div class="card">
+      <h3>الحضور والغياب</h3>
+      <div id="rep-att-box" class="hidden">
+        <input id="att-student-id" placeholder="معرف الطالب (Student UUID)" />
+        <select id="att-status">
+          <option value="present">حاضر</option>
+          <option value="absent">غائب</option>
+          <option value="excused">مجاز</option>
+        </select>
+        <button onclick="addAttendance()">تسجيل حضور اليوم</button>
+      </div>
+      <div id="attendance-list"></div>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "YOUR_SUPABASE_URL";
+    const SUPABASE_ANON_KEY = "YOUR_PUBLISHABLE_KEY";
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    let currentUser = null;
+    let currentProfile = null;
+
+    async function init() {
+      const { data: { session } } = await sb.auth.getSession();
+      if (session?.user) {
+        currentUser = session.user;
+        await loadApp();
+      }
+    }
+
+    async function signUp() {
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      const full_name = document.getElementById("full_name").value.trim() || "مستخدم مدار";
+      const role = document.getElementById("role").value;
+      const msg = document.getElementById("auth-msg");
+
+      const { data, error } = await sb.auth.signUp({ email, password });
+      if (error) return (msg.textContent = error.message);
+
+      if (data.user) {
+        await sb.from("profiles").upsert({ id: data.user.id, full_name, role });
+        msg.textContent = "تم إنشاء الحساب. تحقق من بريدك إذا طُلب التفعيل ثم سجّل الدخول.";
+      }
+    }
+
+    async function signIn() {
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      const msg = document.getElementById("auth-msg");
+
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) return (msg.textContent = error.message);
+      currentUser = data.user;
+      await loadApp();
+    }
+
+    async function signOut() {
+      await sb.auth.signOut();
+      location.reload();
+    }
+
+    async function loadApp() {
+      document.getElementById("auth-box").classList.add("hidden");
+      document.getElementById("app-box").classList.remove("hidden");
+
+      const { data: profile } = await sb.from("profiles").select("*").eq("id", currentUser.id).single();
+      currentProfile = profile || { full_name: currentUser.email, role: "student" };
+
+      document.getElementById("user-title").textContent = currentProfile.full_name;
+      document.getElementById("user-role").textContent = currentProfile.role === "rep" ? "ممثل شعبة" : "طالب";
+
+      const isRep = currentProfile.role === "rep";
+      document.getElementById("rep-create-room").classList.toggle("hidden", !isRep);
+      document.getElementById("rep-assignment-box").classList.toggle("hidden", !isRep);
+      document.getElementById("rep-grade-box").classList.toggle("hidden", !isRep);
+      document.getElementById("rep-att-box").classList.toggle("hidden", !isRep);
+
+      await loadClassrooms();
+    }
+
+    async function loadClassrooms() {
+      const select = document.getElementById("active-room");
+      select.innerHTML = "";
+
+      const { data: created } = await sb.from("classrooms").select("*").eq("created_by", currentUser.id);
+      const { data: joined } = await sb.from("classroom_members").select("classroom_id, classrooms(*)").eq("student_id", currentUser.id);
+
+      const map = new Map();
+      (created || []).forEach(r => map.set(r.id, r));
+      (joined || []).forEach(j => { if (j.classrooms) map.set(j.classrooms.id, j.classrooms); });
+
+      if (map.size === 0) {
+        select.innerHTML = `<option value="">لا توجد قاعات بعد</option>`;
+        return;
+      }
+
+      for (const room of map.values()) {
+        const opt = document.createElement("option");
+        opt.value = room.id;
+        opt.textContent = `${room.name} (${room.code})`;
+        select.appendChild(opt);
+      }
+      await loadRoomData();
+    }
+
+    async function createClassroom() {
+      const name = document.getElementById("room-name").value.trim();
+      const code = document.getElementById("room-code").value.trim().toUpperCase();
+      if (!name || !code) return;
+      const { error } = await sb.from("classrooms").insert({ name, code, created_by: currentUser.id });
+      if (error) return alert(error.message);
+      await loadClassrooms();
+    }
+
+    async function joinClassroom() {
+      const code = document.getElementById("join-code").value.trim().toUpperCase();
+      if (!code) return;
+      const { data: room } = await sb.from("classrooms").select("*").eq("code", code).single();
+      if (!room) return alert("رمز القاعة غير موجود");
+      const { error } = await sb.from("classroom_members").insert({ classroom_id: room.id, student_id: currentUser.id });
+      if (error) return alert(error.message);
+      await loadClassrooms();
+    }
+
+    async function loadRoomData() {
+      const roomId = document.getElementById("active-room").value;
+      if (!roomId) return;
+
+      const { data: assigns } = await sb.from("assignments").select("*").eq("classroom_id", roomId).order("created_at", { ascending: false });
+      document.getElementById("assignments-list").innerHTML = (assigns || []).map(a =>
+        `<div class="item"><strong>${a.title}</strong><div class="muted">${a.description || ""}</div></div>`
+      ).join("") || `<p class="muted">لا توجد واجبات أو تبليغات.</p>`;
+
+      const { data: grades } = await sb.from("grades").select("*").eq("classroom_id", roomId).order("created_at", { ascending: false });
+      document.getElementById("grades-list").innerHTML = (grades || []).map(g =>
+        `<div class="item"><strong>${g.subject}</strong>: ${g.score} / ${g.max_score} <span class="muted">(${g.student_id.slice(0, 8)}...)</span></div>`
+      ).join("") || `<p class="muted">لا توجد درجات مسجلة.</p>`;
+
+      const { data: atts } = await sb.from("attendance").select("*").eq("classroom_id", roomId).order("date", { ascending: false });
+      document.getElementById("attendance-list").innerHTML = (atts || []).map(x =>
+        `<div class="item"><strong>${x.date}</strong> — ${x.status} <span class="muted">(${x.student_id.slice(0, 8)}...)</span></div>`
+      ).join("") || `<p class="muted">لا توجد سجلات حضور.</p>`;
+    }
+
+    async function addAssignment() {
+      const roomId = document.getElementById("active-room").value;
+      const title = document.getElementById("assign-title").value.trim();
+      const description = document.getElementById("assign-desc").value.trim();
+      if (!roomId || !title) return;
+      const { error } = await sb.from("assignments").insert({ classroom_id: roomId, title, description });
+      if (error) return alert(error.message);
+      document.getElementById("assign-title").value = "";
+      document.getElementById("assign-desc").value = "";
+      await loadRoomData();
+    }
+
+    async function addGrade() {
+      const roomId = document.getElementById("active-room").value;
+      const student_id = document.getElementById("grade-student-id").value.trim();
+      const subject = document.getElementById("grade-subject").value.trim();
+      const score = Number(document.getElementById("grade-score").value);
+      const max_score = Number(document.getElementById("grade-max").value) || 100;
+      if (!roomId || !student_id || !subject) return;
+      const { error } = await sb.from("grades").insert({ classroom_id: roomId, student_id, subject, score, max_score });
+      if (error) return alert(error.message);
+      await loadRoomData();
+    }
+
+    async function addAttendance() {
+      const roomId = document.getElementById("active-room").value;
+      const student_id = document.getElementById("att-student-id").value.trim();
+      const status = document.getElementById("att-status").value;
+      if (!roomId || !student_id) return;
+      const { error } = await sb.from("attendance").insert({ classroom_id: roomId, student_id, status });
+      if (error) return alert(error.message);
+      await loadRoomData();
+    }
+
+    init();
+  </script>
+</body>
+</html>
